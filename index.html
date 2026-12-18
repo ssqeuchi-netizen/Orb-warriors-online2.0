@@ -402,7 +402,7 @@
   function publishCoopState(dt){
     if(!coopOnline||!coopRoomRef||!fbUser||!player)return;
     coopSyncClock+=dt; if(coopSyncClock<0.10)return; coopSyncClock=0;
-    const data={name:player.name||'WARRIOR',character:player.id||'looksmaxer',x:Math.round(player.x),y:Math.round(player.y),hp:Math.round(player.hp),maxHp:Math.round(player.maxHp||100),angle:Number(player.angle)||0,updatedAt:firebase.database.ServerValue.TIMESTAMP};
+    const data={name:player.name||'WARRIOR',character:player.id||'looksmaxer',x:Math.round(player.x),y:Math.round(player.y),hp:Math.round(player.hp),maxHp:Math.round(player.maxHp||100),angle:Number(player.angle)||0,facingDir:player.facingDir||'down',vx:Math.round(player.vx||0),vy:Math.round(player.vy||0),walkPhase:Number(player.walkPhase)||0,updatedAt:firebase.database.ServerValue.TIMESTAMP};
     coopRoomRef.child('players/'+fbUser.uid).update(data).catch(e=>{setCoopStatus('Connection issue: '+(e.message||e));console.warn('Co-op sync:',e);});
   }
   document.getElementById('coopCreate').addEventListener('click',createCoopRoom);
@@ -1573,8 +1573,9 @@
     // Ground shadow and team ring.
     CTX.fillStyle = 'rgba(0,0,0,.32)';
     CTX.beginPath(); CTX.ellipse(0, 9, 23, 12, 0, 0, Math.PI*2); CTX.fill();
-    CTX.strokeStyle = 'rgba(91,255,88,.9)'; CTX.lineWidth = 3;
-    CTX.shadowColor = '#48ff55'; CTX.shadowBlur = 10;
+    const teamColor = p.teamColor || '#48ff55';
+    CTX.strokeStyle = teamColor; CTX.lineWidth = 3;
+    CTX.shadowColor = teamColor; CTX.shadowBlur = 10;
     CTX.beginPath(); CTX.ellipse(0, 7, 25, 15, 0, 0, Math.PI*2); CTX.stroke();
     CTX.shadowBlur = 0;
 
@@ -1602,13 +1603,14 @@
     CTX.textAlign = 'center'; CTX.textBaseline = 'middle';
     CTX.font = '900 12px system-ui, sans-serif';
     CTX.lineWidth = 3; CTX.strokeStyle = '#080912';
-    CTX.strokeText('♛  THE LOOKSMAXER', p.x, barY - 12);
-    CTX.fillStyle = '#fff'; CTX.fillText('♛  THE LOOKSMAXER', p.x, barY - 12);
+    const displayName = p.displayName || 'THE LOOKSMAXER';
+    CTX.strokeText(displayName, p.x, barY - 12);
+    CTX.fillStyle = '#fff'; CTX.fillText(displayName, p.x, barY - 12);
     CTX.font = '900 14px system-ui, sans-serif';
     CTX.strokeText(String(Math.max(0, Math.ceil(p.hp))), p.x, barY + 1);
     CTX.fillStyle = '#fff'; CTX.fillText(String(Math.max(0, Math.ceil(p.hp))), p.x, barY + 1);
     CTX.fillStyle = '#111'; CTX.fillRect(p.x-27, barY+10, 54, 8);
-    CTX.fillStyle = '#39ef42'; CTX.fillRect(p.x-25, barY+12, 50*clamp(p.hp/p.maxHp,0,1), 4);
+    CTX.fillStyle = teamColor; CTX.fillRect(p.x-25, barY+12, 50*clamp(p.hp/p.maxHp,0,1), 4);
     CTX.strokeStyle = '#05070c'; CTX.lineWidth = 2; CTX.strokeRect(p.x-27, barY+10, 54, 8);
     CTX.restore();
 
@@ -1782,22 +1784,27 @@
       CTX.fillText('THE VOID HORIZON',player.x,player.y-radius+34);
       CTX.shadowBlur=0;
     }
-    // Anime warrior characters with layered silhouettes, costume details and animated aura.
+    // Draw the local warrior with a green team ring/health bar.
+    player.teamColor = '#39ef42';
+    player.displayName = player.name || player.id || 'YOU';
     drawAnimeWarrior(player);
-    // Other connected teammates (first MVP: synced positions and health bars).
+    if (player.id !== 'looksmaxer') drawPlayerTag(player, '#39ef42');
+
+    // Render each remote player with the actual selected character model.
     if (coopOnline && fbUser) {
       for (const [uid, teammate] of Object.entries(coopPlayers)) {
         if (uid === fbUser.uid || !teammate || !Number.isFinite(teammate.x) || !Number.isFinite(teammate.y)) continue;
         if (performance.now() - (teammate.updatedAt || 0) > 9000) continue;
-        CTX.save();
-        CTX.globalAlpha = .92;
-        CTX.fillStyle = '#65d8ff'; CTX.shadowColor = '#38bdf8'; CTX.shadowBlur = 18;
-        CTX.beginPath(); CTX.arc(teammate.x, teammate.y, 18, 0, Math.PI*2); CTX.fill();
-        CTX.shadowBlur=0; CTX.strokeStyle='#e7f8ff'; CTX.lineWidth=2; CTX.stroke();
-        CTX.fillStyle='#fff'; CTX.font='bold 11px system-ui'; CTX.textAlign='center'; CTX.fillText(teammate.name||'TEAMMATE',teammate.x,teammate.y-27);
-        CTX.fillStyle='#182238'; CTX.fillRect(teammate.x-20,teammate.y-23,40,4);
-        CTX.fillStyle='#50e18a'; CTX.fillRect(teammate.x-20,teammate.y-23,40*clamp((teammate.hp||0)/(teammate.maxHp||100),0,1),4);
-        CTX.restore();
+        const character = CHARACTERS.find(c => c.id === teammate.character) || CHARACTERS[0];
+        const remote = { ...character, x:teammate.x, y:teammate.y,
+          hp:Number.isFinite(teammate.hp)?teammate.hp:character.maxHp,
+          maxHp:Number(teammate.maxHp)||character.maxHp, angle:Number(teammate.angle)||0,
+          vx:Number(teammate.vx)||0, vy:Number(teammate.vy)||0,
+          facingDir:teammate.facingDir||'down', walkPhase:Number(teammate.walkPhase)||0,
+          radius:22, invuln:0, shieldTimer:0, teamColor:'#36a9ff',
+          displayName:teammate.name||character.name||'TEAMMATE' };
+        drawAnimeWarrior(remote);
+        if (remote.id !== 'looksmaxer') drawPlayerTag(remote, '#36a9ff');
       }
     }
     // Close the world-camera transform once. Draw the player only at
@@ -1805,6 +1812,18 @@
     CTX.restore();
     CTX.setTransform(DPR, 0, 0, DPR, 0, 0);
     drawMinimap();
+  }
+
+  function drawPlayerTag(p, color) {
+    const y = p.y - 48;
+    CTX.save(); CTX.textAlign='center'; CTX.textBaseline='middle';
+    CTX.font='800 11px system-ui, sans-serif'; CTX.lineWidth=3; CTX.strokeStyle='#080912';
+    CTX.strokeText(p.displayName||p.name||'PLAYER',p.x,y-10);
+    CTX.fillStyle='#fff'; CTX.fillText(p.displayName||p.name||'PLAYER',p.x,y-10);
+    CTX.fillStyle='#111827'; CTX.fillRect(p.x-22,y,44,6);
+    CTX.fillStyle=color; CTX.fillRect(p.x-21,y+1,42*clamp((p.hp||0)/(p.maxHp||100),0,1),4);
+    CTX.strokeStyle='#05070c'; CTX.lineWidth=1; CTX.strokeRect(p.x-22,y,44,6);
+    CTX.restore();
   }
 
   function drawMinimap() {
@@ -1817,7 +1836,18 @@
     const sx=mw/WORLD_W, sy=mh/WORLD_H;
     miniCtx.fillStyle='rgba(120,180,220,.12)'; miniCtx.fillRect(camera.x*sx,camera.y*sy,W*sx,H*sy);
     for(const e of enemies){ miniCtx.fillStyle=e.type==='boss'?'#ff315f':e.color; miniCtx.beginPath(); miniCtx.arc(e.x*sx,e.y*sy,e.type==='boss'?3.2:1.8,0,Math.PI*2); miniCtx.fill(); }
-    miniCtx.fillStyle=player.color; miniCtx.shadowColor=player.color; miniCtx.shadowBlur=7; miniCtx.beginPath(); miniCtx.arc(player.x*sx,player.y*sy,3.2,0,Math.PI*2); miniCtx.fill(); miniCtx.shadowBlur=0;
+    // Local player is green; every teammate is blue on this viewer's minimap.
+    miniCtx.fillStyle='#39ef42'; miniCtx.shadowColor='#39ef42'; miniCtx.shadowBlur=7;
+    miniCtx.beginPath(); miniCtx.arc(player.x*sx,player.y*sy,3.4,0,Math.PI*2); miniCtx.fill();
+    if (coopOnline && fbUser) {
+      for (const [uid, teammate] of Object.entries(coopPlayers)) {
+        if (uid===fbUser.uid || !teammate || !Number.isFinite(teammate.x) || !Number.isFinite(teammate.y)) continue;
+        if (performance.now() - (teammate.updatedAt || 0) > 9000) continue;
+        miniCtx.fillStyle='#36a9ff'; miniCtx.shadowColor='#36a9ff'; miniCtx.shadowBlur=7;
+        miniCtx.beginPath(); miniCtx.arc(teammate.x*sx,teammate.y*sy,3.4,0,Math.PI*2); miniCtx.fill();
+      }
+    }
+    miniCtx.shadowBlur=0;
   }
 
   // ========== LOOP ==========
