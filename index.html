@@ -325,27 +325,34 @@
   // Local motion reconstruction for remote players (independent of network velocity fields).
   const coopRemoteMotion = Object.create(null);
 
-  // Shared enemy world: host owns enemy simulation; guests send damage requests.
+  // Shared enemy world: host owns simulation; every player receives snapshots.
   let coopEnemySyncClock = 0;
-  let coopEnemyApplyingSnapshot = false;
   let coopEnemyListenerReady = false;
   let coopEnemyDamageListenerReady = false;
   let coopEnemyCounter = 0;
+  let coopEnemyLastSnapshotAt = 0;
+  let coopPlayerDamageListenerReady = false;
+  const coopRemoteHitCooldown = Object.create(null);
+  let coopLastPlayerDamageEvent = null;
   const coopEnemyDamageRef = () => coopRoomRef && coopRoomRef.child('enemyDamage');
   function coopEnemyId(e) {
     if (!e._coopId) e._coopId = 'e' + (++coopEnemyCounter) + '_' + Math.floor(Math.random()*1e6);
     return e._coopId;
   }
+  function coopSyncError(label, err) {
+    const msg = (err && err.message) ? err.message : String(err || 'Unknown error');
+    console.warn(label + ':', err);
+    setCoopStatus(label + ' failed: ' + msg);
+  }
   function damageEnemy(e, amount, source) {
     if (!e || !Number.isFinite(amount) || amount <= 0) return;
     if (coopOnline && !coopIsHost && coopRoomRef && fbUser) {
-      const id = coopEnemyId(e);
+      const id = e._coopId || e.id;
+      if (!id) { console.warn('Cannot sync enemy hit: missing enemy id'); return; }
       coopEnemyDamageRef().push({
-        enemyId:id, amount:Math.min(500,amount),
-        source:source || 'player', by:fbUser.uid,
-        at:firebase.database.ServerValue.TIMESTAMP
-      }).catch(err=>console.warn('Enemy damage sync:',err));
-      // Guest-side feedback is visual only; authoritative HP arrives from host.
+        enemyId:id, amount:Math.min(500,amount), source:source || 'player',
+        by:fbUser.uid, at:firebase.database.ServerValue.TIMESTAMP
+      }).catch(err=>coopSyncError('Enemy damage sync',err));
       spawnParticle(e.x,e.y,e.color||'#fff',3,55);
       return;
     }
@@ -354,34 +361,66 @@
   function publishCoopEnemies(dt) {
     if (!coopOnline || !coopIsHost || !coopRoomRef || state !== 'play') return;
     coopEnemySyncClock += dt;
-    if (coopEnemySyncClock < 0.12) return;
+    if (coopEnemySyncClock < 0.10) return;
     coopEnemySyncClock = 0;
-    const payload = {
-      wave, enemiesToSpawn, bossActive,
-      list: enemies.map(e => ({
-        id:coopEnemyId(e), type:e.type, x:e.x, y:e.y, vx:e.vx||0, vy:e.vy||0,
+    // Use an object keyed by stable enemy id. RTDB may turn empty arrays into null.
+    const list = {};
+    enemies.forEach(e => {
+      const id = coopEnemyId(e);
+      list[id] = {
+        id, type:e.type, x:e.x, y:e.y, vx:e.vx||0, vy:e.vy||0,
         hp:e.hp, maxHp:e.maxHp, speed:e.speed, radius:e.radius, color:e.color,
         damage:e.damage, score:e.score, shootCd:e.shootCd||0, phase:e.phase||0
-      })),
+      };
+    });
+    // Publish hostile projectiles too, so guests see ranger and boss attacks.
+    const hostileBullets = {};
+    let hostileIndex = 0;
+    bullets.forEach(b => {
+      if (b && !b.isPlayer) {
+        hostileBullets['b' + (++hostileIndex)] = {
+          x:b.x, y:b.y, vx:b.vx, vy:b.vy, life:b.life,
+          radius:b.radius, color:b.color, damage:b.damage, isPlayer:false
+        };
+      }
+    });
+    coopRoomRef.child('sharedEnemies').set({
+      wave, enemiesToSpawn, bossActive, list, hostileBullets,
       updatedAt: firebase.database.ServerValue.TIMESTAMP
-    };
-    coopRoomRef.child('sharedEnemies').set(payload).catch(err=>console.warn('Enemy state sync:',err));
+    }).catch(err=>coopSyncError('Enemy state sync',err));
   }
   function listenCoopEnemies() {
     if (!coopRoomRef || coopIsHost || coopEnemyListenerReady) return;
     coopEnemyListenerReady = true;
-    coopRoomRef.child('sharedEnemies').on('value', snap => {
+    const ref = coopRoomRef.child('sharedEnemies');
+    ref.on('value', snap => {
       const data = snap.val();
-      if (!data || !Array.isArray(data.list)) return;
-      coopEnemyApplyingSnapshot = true;
-      enemies = data.list.filter(e => e && typeof e.id === 'string').map(e => ({
+      // Empty enemy lists must clear old enemies on the guest as well.
+      if (!data || typeof data !== 'object') {
+        enemies = [];
+        bullets = bullets.filter(b => b.isPlayer);
+        return;
+      }
+      const rawList = data.list && typeof data.list === 'object' ? data.list : {};
+      const incoming = Object.values(rawList).filter(e => e && typeof e.id === 'string');
+      const rawHostileBullets = data.hostileBullets && typeof data.hostileBullets === 'object' ? data.hostileBullets : {};
+      coopEnemyLastSnapshotAt = Date.now();
+      enemies = incoming.map(e => ({
         ...e, _coopId:e.id, shootCd:Number(e.shootCd)||0
       }));
-      wave = Number(data.wave)||wave;
+      // Keep guest shots; replace only host-authoritative enemy shots.
+      bullets = bullets.filter(b => b.isPlayer).concat(
+        Object.values(rawHostileBullets).filter(b =>
+          b && Number.isFinite(Number(b.x)) && Number.isFinite(Number(b.y)) &&
+          Number.isFinite(Number(b.vx)) && Number.isFinite(Number(b.vy))
+        ).map(b => ({...b, isPlayer:false}))
+      );
+      if (Number.isFinite(Number(data.wave))) wave = Number(data.wave);
       enemiesToSpawn = Number(data.enemiesToSpawn)||0;
       bossActive = !!data.bossActive;
-      coopEnemyApplyingSnapshot = false;
-    });
+      const waveEl = document.getElementById('waveText');
+      if (waveEl) waveEl.textContent = `Wave ${wave}`;
+    }, err => coopSyncError('Receiving shared enemies',err));
   }
   function listenCoopEnemyDamage() {
     if (!coopRoomRef || !coopIsHost || coopEnemyDamageListenerReady) return;
@@ -389,11 +428,31 @@
     const ref = coopEnemyDamageRef();
     ref.on('child_added', snap => {
       const hit = snap.val();
-      if (!hit || !hit.enemyId || !Number.isFinite(Number(hit.amount))) return;
+      if (!hit || typeof hit.enemyId !== 'string' || !hit.enemyId ||
+          hit.by == null || !Number.isFinite(Number(hit.amount)) || Number(hit.amount) <= 0) {
+        snap.ref.remove().catch(()=>{}); return;
+      }
+      // Only accept hits from a player currently present in this room.
+      if (!coopPlayers[hit.by]) { snap.ref.remove().catch(()=>{}); return; }
       const target = enemies.find(e => coopEnemyId(e) === hit.enemyId);
       if (target) target.hp -= clamp(Number(hit.amount), 0, 500);
-      snap.ref.remove().catch(()=>{});
-    });
+      snap.ref.remove().catch(err=>coopSyncError('Clearing enemy hit',err));
+    }, err => coopSyncError('Receiving player attacks',err));
+  }
+  function listenCoopPlayerDamage() {
+    if (!coopRoomRef || coopIsHost || !fbUser || coopPlayerDamageListenerReady) return;
+    coopPlayerDamageListenerReady = true;
+    coopRoomRef.child('playerDamage/'+fbUser.uid).on('value', snap => {
+      const hit = snap.val();
+      if (!hit || !hit.eventId || hit.eventId === coopLastPlayerDamageEvent) return;
+      coopLastPlayerDamageEvent = hit.eventId;
+      if (player && state === 'play') {
+        player.hp = Math.max(0, player.hp - clamp(Number(hit.amount)||0, 0, 100));
+        player.invuln = Math.max(player.invuln||0, 0.65);
+        spawnParticle(player.x, player.y, '#ff4d6d', 10, 120);
+        if (player.hp <= 0) endGame();
+      }
+    }, err => coopSyncError('Receiving damage', err));
   }
 
   try {
@@ -411,7 +470,7 @@
   function roomCode(){ const chars='ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; let out=''; for(let i=0;i<6;i++) out+=chars[Math.floor(Math.random()*chars.length)]; return out; }
   function cleanCoopRoom(){
     if(coopRoomRef) coopRoomRef.off();
-    coopRoomRef=null; coopRoomId=null; coopSlotKey=null; coopPlayers={}; coopOnline=false; coopIsHost=false; coopEnemyListenerReady=false; coopEnemyDamageListenerReady=false;
+    coopRoomRef=null; coopRoomId=null; coopSlotKey=null; coopPlayers={}; coopOnline=false; coopIsHost=false; coopEnemyListenerReady=false; coopEnemyDamageListenerReady=false; coopEnemyLastSnapshotAt=0; coopPlayerDamageListenerReady=false; coopLastPlayerDamageEvent=null;
     document.getElementById('coopRoomCode').textContent=''; document.getElementById('coopPlayers').textContent='Not connected to a room';
     document.getElementById('coopStart').style.display='none';
   }
@@ -471,7 +530,7 @@
       const names=Object.values(coopPlayers).map((p,i)=>(p.name||'PLAYER '+(i+1))).slice(0,4);
       document.getElementById('coopPlayers').textContent='PLAYERS '+Object.keys(coopPlayers).length+'/4 · '+names.join(' · ');
     });
-    if (coopIsHost) listenCoopEnemyDamage(); else listenCoopEnemies();
+    if (coopIsHost) listenCoopEnemyDamage(); else { listenCoopEnemies(); listenCoopPlayerDamage(); }
     coopRoomRef.child('status').on('value',snap=>{ if(snap.val()==='playing' && !coopIsHost){setCoopStatus('The host started the mission. Choose your warrior!'); document.getElementById('coopStart').style.display='block';} });
   }
   function publishCoopState(dt){
@@ -1251,10 +1310,12 @@
 
     // Enemies AI is authoritative on the room host only.
     if (!coopOnline || coopIsHost) for (let e of enemies) {
-      const a = angle(e.x, e.y, player.x, player.y);
+      const targets = [player, ...(coopOnline && coopIsHost ? Object.entries(coopPlayers).filter(([uid,p]) => uid !== (fbUser&&fbUser.uid) && p && Number.isFinite(p.x) && Number.isFinite(p.y)).map(([uid,p]) => ({...p,_uid:uid})) : [])];
+      const target = targets.reduce((best,p) => !best || dist(e.x,e.y,p.x,p.y) < dist(e.x,e.y,best.x,best.y) ? p : best, null) || player;
+      const a = angle(e.x, e.y, target.x, target.y);
       let moveDir = 1;
       if (e.type === 'ranger') {
-        const d = dist(e.x,e.y,player.x,player.y);
+        const d = dist(e.x,e.y,target.x,target.y);
         moveDir = d < 205 ? -0.75 : (d > 285 ? 1 : 0);
         e.shootCd -= dt;
         if (e.shootCd <= 0) {
@@ -1262,7 +1323,7 @@
           bullets.push({x:e.x,y:e.y,vx:Math.cos(a)*250,vy:Math.sin(a)*250,life:2.3,radius:6,color:e.color,damage:e.damage,isPlayer:false});
         }
       }
-      const inVoidHorizon = player.domainTimer > 0 && dist(player.x,player.y,e.x,e.y) < 285;
+      const inVoidHorizon = target === player && player.domainTimer > 0 && dist(player.x,player.y,e.x,e.y) < 285;
       if (inVoidHorizon) {
         // The compact horizon travels with the player and drags trapped enemies along.
         e.vx = Math.cos(a) * Math.max(e.speed * 1.15, 105);
@@ -1327,39 +1388,52 @@
       }
     }
 
-    // Enemy bullets vs player (host simulation only in co-op).
-    if (!coopOnline || coopIsHost) for (let i = bullets.length - 1; i >= 0; i--) {
-      const b = bullets[i];
-      if (b.isPlayer) continue;
-      if (player.invuln > 0) continue;
-      if (dist(b.x, b.y, player.x, player.y) < b.radius + player.radius) {
-        player.hp -= b.damage;
-        player.ultMeter = Math.min(100, player.ultMeter + b.damage * 0.22);
-        player.invuln = 0.6;
-        spawnParticle(player.x, player.y, '#ff4d6d', 10, 120);
-        bullets.splice(i, 1);
-        if (player.hp <= 0) {
-          endGame();
-          return;
+    // Enemy projectiles and contact damage are resolved by the host for every player.
+    if (!coopOnline || coopIsHost) {
+      const remoteTargets = coopOnline ? Object.entries(coopPlayers)
+        .filter(([uid,p]) => uid !== (fbUser&&fbUser.uid) && p && Number.isFinite(p.x) && Number.isFinite(p.y))
+        .map(([uid,p]) => ({uid, data:p})) : [];
+      for (let i = bullets.length - 1; i >= 0; i--) {
+        const b = bullets[i];
+        if (b.isPlayer) continue;
+        let hit = false;
+        if (player.invuln <= 0 && dist(b.x,b.y,player.x,player.y) < b.radius + player.radius) {
+          player.hp -= b.damage; player.ultMeter = Math.min(100, player.ultMeter + b.damage * 0.22);
+          player.invuln = 0.6; spawnParticle(player.x,player.y,'#ff4d6d',10,120); hit = true;
+          if (player.hp <= 0) { endGame(); return; }
+        } else {
+          for (const target of remoteTargets) {
+            const p = target.data;
+            if (dist(b.x,b.y,p.x,p.y) < b.radius + 24) {
+              const lastHit = coopRemoteHitCooldown[target.uid] || 0;
+              if (Date.now() - lastHit > 550) {
+                coopRemoteHitCooldown[target.uid] = Date.now();
+                const eventId = coopRoomRef.child('playerDamage/'+target.uid).push().key;
+                coopRoomRef.child('playerDamage/'+target.uid).set({eventId, amount:b.damage, at:firebase.database.ServerValue.TIMESTAMP})
+                  .catch(err=>coopSyncError('Remote player damage',err));
+              }
+              hit = true; break;
+            }
+          }
         }
+        if (hit) bullets.splice(i,1);
       }
-    }
-
-    // Enemy contact damage (host simulation only in co-op).
-    if (!coopOnline || coopIsHost) for (let e of enemies) {
-      if (player.invuln > 0) continue;
-      if (dist(player.x, player.y, e.x, e.y) < player.radius + e.radius - 4) {
-        player.hp -= e.damage;
-        player.ultMeter = Math.min(100, player.ultMeter + e.damage * 0.22);
-        player.invuln = 0.7;
-        // knockback
-        const a = angle(e.x, e.y, player.x, player.y);
-        player.vx += Math.cos(a) * 220;
-        player.vy += Math.sin(a) * 220;
-        spawnParticle(player.x, player.y, '#ff4d6d', 12, 140);
-        if (player.hp <= 0) {
-          endGame();
-          return;
+      for (const e of enemies) {
+        if (player.invuln <= 0 && dist(player.x,player.y,e.x,e.y) < player.radius + e.radius - 4) {
+          player.hp -= e.damage; player.ultMeter = Math.min(100, player.ultMeter + e.damage * 0.22);
+          player.invuln = 0.7; const a = angle(e.x,e.y,player.x,player.y);
+          player.vx += Math.cos(a)*220; player.vy += Math.sin(a)*220;
+          spawnParticle(player.x,player.y,'#ff4d6d',12,140);
+          if (player.hp <= 0) { endGame(); return; }
+        }
+        for (const target of remoteTargets) {
+          const p = target.data;
+          if (dist(p.x,p.y,e.x,e.y) < 24 + e.radius - 4 && Date.now() - (coopRemoteHitCooldown[target.uid]||0) > 700) {
+            coopRemoteHitCooldown[target.uid] = Date.now();
+            const eventId = coopRoomRef.child('playerDamage/'+target.uid).push().key;
+            coopRoomRef.child('playerDamage/'+target.uid).set({eventId, amount:e.damage, at:firebase.database.ServerValue.TIMESTAMP})
+              .catch(err=>coopSyncError('Remote contact damage',err));
+          }
         }
       }
     }
@@ -1403,6 +1477,10 @@
     }
     }
     if (coopOnline && coopIsHost) publishCoopEnemies(dt);
+    if (coopOnline && !coopIsHost && coopEnemyLastSnapshotAt && Date.now()-coopEnemyLastSnapshotAt > 5000) {
+      setCoopStatus('Waiting for shared enemies from host…');
+      coopEnemyLastSnapshotAt = Date.now();
+    }
 
     // UI bars
     document.getElementById('hpBar').style.width = (player.hp / player.maxHp * 100) + '%';
