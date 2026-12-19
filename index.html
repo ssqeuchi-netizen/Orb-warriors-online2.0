@@ -324,6 +324,78 @@
   let coopPlayers={}, coopSyncClock=0, coopOnline=false, coopIsHost=false;
   // Local motion reconstruction for remote players (independent of network velocity fields).
   const coopRemoteMotion = Object.create(null);
+
+  // Shared enemy world: host owns enemy simulation; guests send damage requests.
+  let coopEnemySyncClock = 0;
+  let coopEnemyApplyingSnapshot = false;
+  let coopEnemyListenerReady = false;
+  let coopEnemyDamageListenerReady = false;
+  let coopEnemyCounter = 0;
+  const coopEnemyDamageRef = () => coopRoomRef && coopRoomRef.child('enemyDamage');
+  function coopEnemyId(e) {
+    if (!e._coopId) e._coopId = 'e' + (++coopEnemyCounter) + '_' + Math.floor(Math.random()*1e6);
+    return e._coopId;
+  }
+  function damageEnemy(e, amount, source) {
+    if (!e || !Number.isFinite(amount) || amount <= 0) return;
+    if (coopOnline && !coopIsHost && coopRoomRef && fbUser) {
+      const id = coopEnemyId(e);
+      coopEnemyDamageRef().push({
+        enemyId:id, amount:Math.min(500,amount),
+        source:source || 'player', by:fbUser.uid,
+        at:firebase.database.ServerValue.TIMESTAMP
+      }).catch(err=>console.warn('Enemy damage sync:',err));
+      // Guest-side feedback is visual only; authoritative HP arrives from host.
+      spawnParticle(e.x,e.y,e.color||'#fff',3,55);
+      return;
+    }
+    e.hp -= amount;
+  }
+  function publishCoopEnemies(dt) {
+    if (!coopOnline || !coopIsHost || !coopRoomRef || state !== 'play') return;
+    coopEnemySyncClock += dt;
+    if (coopEnemySyncClock < 0.12) return;
+    coopEnemySyncClock = 0;
+    const payload = {
+      wave, enemiesToSpawn, bossActive,
+      list: enemies.map(e => ({
+        id:coopEnemyId(e), type:e.type, x:e.x, y:e.y, vx:e.vx||0, vy:e.vy||0,
+        hp:e.hp, maxHp:e.maxHp, speed:e.speed, radius:e.radius, color:e.color,
+        damage:e.damage, score:e.score, shootCd:e.shootCd||0, phase:e.phase||0
+      })),
+      updatedAt: firebase.database.ServerValue.TIMESTAMP
+    };
+    coopRoomRef.child('sharedEnemies').set(payload).catch(err=>console.warn('Enemy state sync:',err));
+  }
+  function listenCoopEnemies() {
+    if (!coopRoomRef || coopIsHost || coopEnemyListenerReady) return;
+    coopEnemyListenerReady = true;
+    coopRoomRef.child('sharedEnemies').on('value', snap => {
+      const data = snap.val();
+      if (!data || !Array.isArray(data.list)) return;
+      coopEnemyApplyingSnapshot = true;
+      enemies = data.list.filter(e => e && typeof e.id === 'string').map(e => ({
+        ...e, _coopId:e.id, shootCd:Number(e.shootCd)||0
+      }));
+      wave = Number(data.wave)||wave;
+      enemiesToSpawn = Number(data.enemiesToSpawn)||0;
+      bossActive = !!data.bossActive;
+      coopEnemyApplyingSnapshot = false;
+    });
+  }
+  function listenCoopEnemyDamage() {
+    if (!coopRoomRef || !coopIsHost || coopEnemyDamageListenerReady) return;
+    coopEnemyDamageListenerReady = true;
+    const ref = coopEnemyDamageRef();
+    ref.on('child_added', snap => {
+      const hit = snap.val();
+      if (!hit || !hit.enemyId || !Number.isFinite(Number(hit.amount))) return;
+      const target = enemies.find(e => coopEnemyId(e) === hit.enemyId);
+      if (target) target.hp -= clamp(Number(hit.amount), 0, 500);
+      snap.ref.remove().catch(()=>{});
+    });
+  }
+
   try {
     if (window.firebase && !firebase.apps.length) firebase.initializeApp(firebaseConfig);
     if (window.firebase) { fbAuth=firebase.auth(); fbDb=firebase.database(); }
@@ -339,7 +411,7 @@
   function roomCode(){ const chars='ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; let out=''; for(let i=0;i<6;i++) out+=chars[Math.floor(Math.random()*chars.length)]; return out; }
   function cleanCoopRoom(){
     if(coopRoomRef) coopRoomRef.off();
-    coopRoomRef=null; coopRoomId=null; coopSlotKey=null; coopPlayers={}; coopOnline=false; coopIsHost=false;
+    coopRoomRef=null; coopRoomId=null; coopSlotKey=null; coopPlayers={}; coopOnline=false; coopIsHost=false; coopEnemyListenerReady=false; coopEnemyDamageListenerReady=false;
     document.getElementById('coopRoomCode').textContent=''; document.getElementById('coopPlayers').textContent='Not connected to a room';
     document.getElementById('coopStart').style.display='none';
   }
@@ -399,6 +471,7 @@
       const names=Object.values(coopPlayers).map((p,i)=>(p.name||'PLAYER '+(i+1))).slice(0,4);
       document.getElementById('coopPlayers').textContent='PLAYERS '+Object.keys(coopPlayers).length+'/4 · '+names.join(' · ');
     });
+    if (coopIsHost) listenCoopEnemyDamage(); else listenCoopEnemies();
     coopRoomRef.child('status').on('value',snap=>{ if(snap.val()==='playing' && !coopIsHost){setCoopStatus('The host started the mission. Choose your warrior!'); document.getElementById('coopStart').style.display='block';} });
   }
   function publishCoopState(dt){
@@ -871,7 +944,7 @@
       player.invuln = 3.2; player.shieldTimer = 3.2;
       spawnParticle(player.x,player.y,'#38bdf8',34,170);
     } else if (player.special === 'nova') {
-      enemies.forEach(e => { if (dist(player.x,player.y,e.x,e.y) < 190) { e.hp -= 95; spawnParticle(e.x,e.y,player.color,12,170); } });
+      enemies.forEach(e => { if (dist(player.x,player.y,e.x,e.y) < 190) { damageEnemy(e, 95, 'special'); spawnParticle(e.x,e.y,player.color,12,170); } });
       spawnParticle(player.x,player.y,player.color,34,260); player.invuln = .35;
     } else if (player.special === 'shield') {
       player.shieldTimer = 2.8; player.invuln = 2.8; spawnParticle(player.x,player.y,player.color,24,130);
@@ -898,7 +971,7 @@
       setTimeout(() => {
         enemies.forEach(e => {
           if (dist(player.x, player.y, e.x, e.y) < 90) {
-            e.hp -= 40;
+            damageEnemy(e, 40, 'special');
             spawnParticle(e.x, e.y, player.color, 6, 100);
           }
         });
@@ -1086,7 +1159,7 @@
     player.domainIntro = Math.max(0, (player.domainIntro || 0) - dt);
     if (player.domainTimer > 0) {
       player.invuln = Math.max(player.invuln, 0.08); player.domainTick -= dt;
-      if (player.domainTick <= 0) { player.domainTick = 0.5; enemies.forEach(e => { const d=dist(player.x,player.y,e.x,e.y); if(d<285){ const a=angle(e.x,e.y,player.x,player.y); e.vx += Math.cos(a)*190; e.vy += Math.sin(a)*190; e.hp -= 5; spawnParticle(e.x,e.y,'#a78bfa',3,55); } }); }
+      if (player.domainTick <= 0) { player.domainTick = 0.5; enemies.forEach(e => { const d=dist(player.x,player.y,e.x,e.y); if(d<285){ const a=angle(e.x,e.y,player.x,player.y); e.vx += Math.cos(a)*190; e.vy += Math.sin(a)*190; damageEnemy(e, 5, 'ultimate'); spawnParticle(e.x,e.y,'#a78bfa',3,55); } }); }
     }
 
     // Movement input (joystick or keyboard)
@@ -1176,8 +1249,8 @@
       }
     }
 
-    // Enemies AI
-    for (let e of enemies) {
+    // Enemies AI is authoritative on the room host only.
+    if (!coopOnline || coopIsHost) for (let e of enemies) {
       const a = angle(e.x, e.y, player.x, player.y);
       let moveDir = 1;
       if (e.type === 'ranger') {
@@ -1228,7 +1301,7 @@
       for (let j = enemies.length - 1; j >= 0; j--) {
         const e = enemies[j];
         if (dist(b.x, b.y, e.x, e.y) < b.radius + e.radius) {
-          e.hp -= b.damage;
+          damageEnemy(e, b.damage, 'projectile');
           if (b.forceMode === 'pull' || b.forceMode === 'push') {
             const toward = b.forceMode === 'pull' ? 1 : -1;
             const force = b.forceMode === 'pull' ? 58 : 88;
@@ -1254,8 +1327,8 @@
       }
     }
 
-    // Enemy bullets vs player
-    for (let i = bullets.length - 1; i >= 0; i--) {
+    // Enemy bullets vs player (host simulation only in co-op).
+    if (!coopOnline || coopIsHost) for (let i = bullets.length - 1; i >= 0; i--) {
       const b = bullets[i];
       if (b.isPlayer) continue;
       if (player.invuln > 0) continue;
@@ -1272,8 +1345,8 @@
       }
     }
 
-    // Enemy contact damage
-    for (let e of enemies) {
+    // Enemy contact damage (host simulation only in co-op).
+    if (!coopOnline || coopIsHost) for (let e of enemies) {
       if (player.invuln > 0) continue;
       if (dist(player.x, player.y, e.x, e.y) < player.radius + e.radius - 4) {
         player.hp -= e.damage;
@@ -1291,8 +1364,8 @@
       }
     }
 
-    // Remove dead enemies
-    for (let j = enemies.length - 1; j >= 0; j--) {
+    // Remove dead enemies only on the authoritative host.
+    if (!coopOnline || coopIsHost) for (let j = enemies.length - 1; j >= 0; j--) {
       if (enemies[j].hp <= 0) {
         score += enemies[j].score;
         spawnParticle(enemies[j].x, enemies[j].y, enemies[j].color, 14, 150);
@@ -1312,7 +1385,8 @@
       if (p.life <= 0) particles.splice(i, 1);
     }
 
-    // Wave management
+    // Wave management is shared and therefore host-authoritative.
+    if (!coopOnline || coopIsHost) {
     waveTimer += dt;
     if (enemiesToSpawn > 0 && waveTimer > 0.55) {
       waveTimer = 0;
@@ -1327,6 +1401,8 @@
       wave++;
       startWave();
     }
+    }
+    if (coopOnline && coopIsHost) publishCoopEnemies(dt);
 
     // UI bars
     document.getElementById('hpBar').style.width = (player.hp / player.maxHp * 100) + '%';
@@ -2013,7 +2089,7 @@
     wave = 1;
     bossActive = false;
     waveTimer = 0;
-    startWave();
+    if (!coopOnline || coopIsHost) startWave();
   }
 
   function endGame() {
