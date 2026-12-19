@@ -322,6 +322,8 @@
   };
   let fbAuth=null, fbDb=null, fbUser=null, coopRoomId=null, coopRoomRef=null, coopSlotKey=null;
   let coopPlayers={}, coopSyncClock=0, coopOnline=false, coopIsHost=false;
+  // Local motion reconstruction for remote players (independent of network velocity fields).
+  const coopRemoteMotion = Object.create(null);
   try {
     if (window.firebase && !firebase.apps.length) firebase.initializeApp(firebaseConfig);
     if (window.firebase) { fbAuth=firebase.auth(); fbDb=firebase.database(); }
@@ -1790,21 +1792,70 @@
     drawAnimeWarrior(player);
     if (player.id !== 'looksmaxer') drawPlayerTag(player, '#39ef42');
 
-    // Render each remote player with the actual selected character model.
+    // Render remote players with client-side interpolation and a locally estimated walk cycle.
+    // This avoids relying on velocity fields that may arrive as zero or out of sync.
     if (coopOnline && fbUser) {
+      const now = performance.now();
       for (const [uid, teammate] of Object.entries(coopPlayers)) {
-        if (uid === fbUser.uid || !teammate || !Number.isFinite(teammate.x) || !Number.isFinite(teammate.y)) continue;
-        if (performance.now() - (teammate.updatedAt || 0) > 9000) continue;
+        if (uid === fbUser.uid || !teammate || !Number.isFinite(Number(teammate.x)) || !Number.isFinite(Number(teammate.y))) continue;
         const character = CHARACTERS.find(c => c.id === teammate.character) || CHARACTERS[0];
-        const remote = { ...character, x:teammate.x, y:teammate.y,
+        const tx = Number(teammate.x), ty = Number(teammate.y);
+        let motion = coopRemoteMotion[uid];
+        if (!motion) {
+          motion = coopRemoteMotion[uid] = {
+            seenX:tx, seenY:ty, sampleAt:now, renderX:tx, renderY:ty,
+            vx:0, vy:0, walkPhase:Number(teammate.walkPhase)||0, lastFrameAt:now,
+            facingDir:teammate.facingDir||'down'
+          };
+        } else {
+          const sampleDt = Math.max(0.025, (now - motion.sampleAt) / 1000);
+          const dx = tx - motion.seenX, dy = ty - motion.seenY;
+          if (Math.abs(dx) + Math.abs(dy) > 0.75) {
+            motion.vx = dx / sampleDt;
+            motion.vy = dy / sampleDt;
+            motion.seenX = tx; motion.seenY = ty; motion.sampleAt = now;
+            if (!teammate.facingDir || teammate.facingDir === 'down') {
+              if (Math.hypot(dx,dy) > 1) {
+                const a = Math.atan2(dy,dx);
+                const dirs = ['right','downRight','down','downLeft','left','upLeft','up','upRight'];
+                motion.facingDir = dirs[(Math.round(a/(Math.PI/4))+8)%8];
+              }
+            }
+          }
+        }
+
+        const frameDt = Math.min(0.05, Math.max(0, (now - motion.lastFrameAt) / 1000));
+        motion.lastFrameAt = now;
+        // Ease the rendered position toward the latest authoritative position.
+        const positionEase = 1 - Math.exp(-18 * frameDt);
+        motion.renderX += (tx - motion.renderX) * positionEase;
+        motion.renderY += (ty - motion.renderY) * positionEase;
+
+        const speed = Math.hypot(motion.vx, motion.vy);
+        if (now - motion.sampleAt > 220) {
+          const decay = Math.exp(-10 * frameDt);
+          motion.vx *= decay; motion.vy *= decay;
+        }
+        const movingSpeed = Math.hypot(motion.vx, motion.vy);
+        if (now - motion.sampleAt > 650 || movingSpeed < 22) {
+          motion.vx = 0; motion.vy = 0;
+        }
+        motion.walkPhase += frameDt * (5 + Math.min(1, movingSpeed / Math.max(1, character.speed||280)) * 13);
+
+        const remote = { ...character, id:character.id||teammate.character||'looksmaxer',
+          x:motion.renderX, y:motion.renderY,
           hp:Number.isFinite(teammate.hp)?teammate.hp:character.maxHp,
           maxHp:Number(teammate.maxHp)||character.maxHp, angle:Number(teammate.angle)||0,
-          vx:Number(teammate.vx)||0, vy:Number(teammate.vy)||0,
-          facingDir:teammate.facingDir||'down', walkPhase:Number(teammate.walkPhase)||0,
+          vx:motion.vx, vy:motion.vy,
+          facingDir:teammate.facingDir||motion.facingDir||'down', walkPhase:motion.walkPhase,
           radius:22, invuln:0, shieldTimer:0, teamColor:'#36a9ff',
           displayName:teammate.name||character.name||'TEAMMATE' };
         drawAnimeWarrior(remote);
         if (remote.id !== 'looksmaxer') drawPlayerTag(remote, '#36a9ff');
+      }
+      // Remove cached animation state for players who left the room.
+      for (const uid of Object.keys(coopRemoteMotion)) {
+        if (!coopPlayers[uid]) delete coopRemoteMotion[uid];
       }
     }
     // Close the world-camera transform once. Draw the player only at
