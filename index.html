@@ -332,6 +332,7 @@
   let coopEnemyCounter = 0;
   let coopEnemyLastSnapshotAt = 0;
   let coopPlayerDamageListenerReady = false;
+  let coopPlayerShotsListenerReady = false;
   const coopRemoteHitCooldown = Object.create(null);
   let coopLastPlayerDamageEvent = null;
   const coopEnemyDamageRef = () => coopRoomRef && coopRoomRef.child('enemyDamage');
@@ -530,9 +531,47 @@
       const names=Object.values(coopPlayers).map((p,i)=>(p.name||'PLAYER '+(i+1))).slice(0,4);
       document.getElementById('coopPlayers').textContent='PLAYERS '+Object.keys(coopPlayers).length+'/4 · '+names.join(' · ');
     });
+    listenCoopPlayerShots();
     if (coopIsHost) listenCoopEnemyDamage(); else { listenCoopEnemies(); listenCoopPlayerDamage(); }
     coopRoomRef.child('status').on('value',snap=>{ if(snap.val()==='playing' && !coopIsHost){setCoopStatus('The host started the mission. Choose your warrior!'); document.getElementById('coopStart').style.display='block';} });
   }
+  function publishCoopPlayerShots() {
+    if (!coopOnline || !coopRoomRef || !fbUser || !player || state !== 'play') return;
+    const shotList = {};
+    let n = 0;
+    for (const b of bullets) {
+      if (!b || !b.isPlayer || b._remoteVisual) continue;
+      shotList['s' + (++n)] = {
+        x:Number(b.x)||0, y:Number(b.y)||0, vx:Number(b.vx)||0, vy:Number(b.vy)||0,
+        life:Number(b.life)||0, radius:Number(b.radius)||5, color:b.color||'#fff',
+        heavy:!!b.heavy, hollowPurple:!!b.hollowPurple
+      };
+    }
+    coopRoomRef.child('playerShots/' + fbUser.uid).set(shotList)
+      .catch(err=>coopSyncError('Player shot sync',err));
+  }
+  function listenCoopPlayerShots() {
+    if (!coopRoomRef || !fbUser || coopPlayerShotsListenerReady) return;
+    coopPlayerShotsListenerReady = true;
+    coopRoomRef.child('playerShots').on('value', snap => {
+      const all = snap.val() || {};
+      const remote = [];
+      for (const [uid, shots] of Object.entries(all)) {
+        if (uid === fbUser.uid || !shots || typeof shots !== 'object') continue;
+        for (const shot of Object.values(shots)) {
+          if (!shot || !Number.isFinite(Number(shot.x)) || !Number.isFinite(Number(shot.y))) continue;
+          remote.push({
+            x:Number(shot.x), y:Number(shot.y), vx:Number(shot.vx)||0, vy:Number(shot.vy)||0,
+            life:Number(shot.life)||0, radius:Number(shot.radius)||5, color:shot.color||'#fff',
+            heavy:!!shot.heavy, hollowPurple:!!shot.hollowPurple,
+            damage:0, isPlayer:true, _remoteVisual:true, _remoteOwner:uid
+          });
+        }
+      }
+      bullets = bullets.filter(b => !b._remoteVisual).concat(remote);
+    }, err=>coopSyncError('Receiving player shots',err));
+  }
+
   function publishCoopState(dt){
     if(!coopOnline||!coopRoomRef||!fbUser||!player)return;
     coopSyncClock+=dt; if(coopSyncClock<0.10)return; coopSyncClock=0;
@@ -1358,7 +1397,7 @@
     // Collisions: player bullets vs enemies
     for (let i = bullets.length - 1; i >= 0; i--) {
       const b = bullets[i];
-      if (!b.isPlayer) continue;
+      if (!b.isPlayer || b._remoteVisual) continue;
       for (let j = enemies.length - 1; j >= 0; j--) {
         const e = enemies[j];
         if (dist(b.x, b.y, e.x, e.y) < b.radius + e.radius) {
@@ -1477,6 +1516,7 @@
     }
     }
     if (coopOnline && coopIsHost) publishCoopEnemies(dt);
+    if (coopOnline) publishCoopPlayerShots();
     if (coopOnline && !coopIsHost && coopEnemyLastSnapshotAt && Date.now()-coopEnemyLastSnapshotAt > 5000) {
       setCoopStatus('Waiting for shared enemies from host…');
       coopEnemyLastSnapshotAt = Date.now();
