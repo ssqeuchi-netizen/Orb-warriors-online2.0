@@ -694,8 +694,10 @@
   const moveStick = { active: false, id: null, cx: 0, cy: 0, x: 0, y: 0, dx: 0, dy: 0 };
   const aimStick  = { active: false, id: null, cx: 0, cy: 0, x: 0, y: 0, dx: 0, dy: 0 };
   let manualAimLocked = false;
-  let aimPreview = null; // live world-space aim target while an attack button is held
   let shootHeld = false;
+  // Brawl Stars-style drag aiming: screen pointer is projected into world space.
+  let activeAim = null;
+
 
   // ========== CHARACTERS ==========
   const CHARACTERS = [
@@ -1139,51 +1141,52 @@
       const el = document.getElementById(buttonId);
       if (!el) return;
       let pointerId = null, lastAngle = player ? player.angle : 0;
+      function updateAim(e) {
+        if (!player) return;
+        // Pointer coordinates are viewport coordinates; camera converts them to world coordinates.
+        const px = player.x - camera.x;
+        const py = player.y - camera.y;
+        const dx = e.clientX - px;
+        const dy = e.clientY - py;
+        if (Math.hypot(dx, dy) > 5) {
+          lastAngle = Math.atan2(dy, dx);
+          player.angle = lastAngle;
+          activeAim = { x: e.clientX, y: e.clientY, angle: lastAngle, color: isShot ? '#ffffff' : '#8be9ff' };
+        }
+      }
       el.addEventListener('pointerdown', e => {
         if (state !== 'play' || !player || pointerId !== null) return;
         e.preventDefault(); e.stopPropagation();
         pointerId = e.pointerId;
         lastAngle = player.angle || 0;
         manualAimLocked = true;
+        activeAim = { x: e.clientX, y: e.clientY, angle: lastAngle, color: isShot ? '#ffffff' : '#8be9ff' };
         try { el.setPointerCapture(pointerId); } catch (_) {}
+        updateAim(e);
         el.classList.add('aiming');
-        updateDirection(e);
       });
-      function updateDirection(e) {
-        if (!player) return;
-        const rect = CANVAS.getBoundingClientRect();
-        const screenX = e.clientX - rect.left;
-        const screenY = e.clientY - rect.top;
-        const targetX = camera.x + screenX;
-        const targetY = camera.y + screenY;
-        const dx = targetX - player.x, dy = targetY - player.y;
-        if (Math.hypot(dx,dy) >= 10) {
-          lastAngle = Math.atan2(dy,dx);
-          player.angle = lastAngle;
-          aimPreview = { x: targetX, y: targetY, angle: lastAngle };
-        }
-      }
       el.addEventListener('pointermove', e => {
         if (e.pointerId !== pointerId) return;
-        e.preventDefault(); updateDirection(e);
+        e.preventDefault();
+        updateAim(e);
       });
       function finish(e, fire) {
         if (e.pointerId !== pointerId) return;
-        if (fire) updateDirection(e);
-        const shouldFire = fire && state === 'play' && !!player;
+        if (fire) updateAim(e);
+        const doFire = fire && state === 'play' && !!player;
         pointerId = null;
         el.classList.remove('aiming');
-        if (shouldFire) {
+        activeAim = null;
+        if (doFire) {
           player.angle = lastAngle;
-          try { action(); } finally { manualAimLocked = false; aimPreview = null; }
+          try { action(); } finally { manualAimLocked = false; }
         } else {
           manualAimLocked = false;
-          aimPreview = null;
         }
       }
-      el.addEventListener('pointerup', e => { e.preventDefault(); finish(e,true); });
-      el.addEventListener('pointercancel', e => finish(e,false));
-      el.addEventListener('lostpointercapture', e => finish(e,false));
+      el.addEventListener('pointerup', e => { e.preventDefault(); finish(e, true); });
+      el.addEventListener('pointercancel', e => finish(e, false));
+      el.addEventListener('lostpointercapture', e => finish(e, false));
     }
     bindAimDrag('btnShoot', () => {
       if (player.fireCd <= 0) {
@@ -1822,25 +1825,6 @@
     // Rich arena dressing: deterministic floor panels, luminous lanes and landmarks.
     drawArenaDetails(arena);
 
-    // Live translucent aiming guide: it follows the finger's screen position
-    // and is drawn in world space so the map remains visible underneath.
-    if (aimPreview && player) {
-      const a = aimPreview.angle;
-      const range = 760;
-      const endX = player.x + Math.cos(a) * range;
-      const endY = player.y + Math.sin(a) * range;
-      CTX.save();
-      CTX.lineCap = 'round';
-      CTX.strokeStyle = 'rgba(180,235,255,0.48)';
-      CTX.lineWidth = 3;
-      CTX.setLineDash([11, 9]);
-      CTX.beginPath(); CTX.moveTo(player.x, player.y); CTX.lineTo(endX, endY); CTX.stroke();
-      CTX.setLineDash([]);
-      CTX.fillStyle = 'rgba(205,245,255,0.35)';
-      CTX.beginPath(); CTX.arc(endX, endY, 7, 0, Math.PI*2); CTX.fill();
-      CTX.restore();
-    }
-
     // Player trail
     for (const t of player.trail) {
       if (t.life <= 0) continue;
@@ -2053,6 +2037,34 @@
     }
     // Close the world-camera transform once. Draw the player only at
     // their actual world position; no second screen-space copy is needed.
+    // Translucent Brawl Stars-style aiming ray, visible over the map without obscuring it.
+    if (activeAim && player) {
+      const aimLength = 560;
+      const a = activeAim.angle;
+      const sx = player.x, sy = player.y;
+      const ex = sx + Math.cos(a) * aimLength;
+      const ey = sy + Math.sin(a) * aimLength;
+      CTX.save();
+      CTX.lineCap = 'round';
+      CTX.globalAlpha = 0.58;
+      CTX.strokeStyle = activeAim.color;
+      CTX.lineWidth = 3;
+      CTX.setLineDash([10, 8]);
+      CTX.beginPath(); CTX.moveTo(sx, sy); CTX.lineTo(ex, ey); CTX.stroke();
+      CTX.setLineDash([]);
+      CTX.globalAlpha = 0.18;
+      CTX.lineWidth = 15;
+      CTX.beginPath(); CTX.moveTo(sx, sy); CTX.lineTo(ex, ey); CTX.stroke();
+      CTX.globalAlpha = 0.9;
+      CTX.fillStyle = activeAim.color;
+      CTX.beginPath(); CTX.arc(ex, ey, 7, 0, Math.PI * 2); CTX.fill();
+      CTX.globalAlpha = 0.95;
+      CTX.lineWidth = 2;
+      CTX.strokeStyle = '#ffffff';
+      CTX.beginPath(); CTX.arc(ex, ey, 11, 0, Math.PI * 2); CTX.stroke();
+      CTX.restore();
+    }
+
     CTX.restore();
     CTX.setTransform(DPR, 0, 0, DPR, 0, 0);
     drawMinimap();
