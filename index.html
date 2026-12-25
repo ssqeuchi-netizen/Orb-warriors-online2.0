@@ -1116,6 +1116,22 @@
   // ========== INPUT ==========
   function setupTouch() {
     const moveBase = document.getElementById('moveBase');
+    const moveKnob = document.getElementById('moveKnob');
+    let movePointer = null;
+    function setMoveFromPointer(e) {
+      const r = moveBase.getBoundingClientRect();
+      const dx = e.clientX - (r.left + r.width/2), dy = e.clientY - (r.top + r.height/2);
+      const max = 38, len = Math.hypot(dx,dy) || 1, cl = Math.min(len,max);
+      moveStick.dx = dx/len*(cl/max); moveStick.dy = dy/len*(cl/max);
+      moveStick.active = true;
+      moveKnob.style.left = (55 + moveStick.dx*38) + 'px';
+      moveKnob.style.top = (55 + moveStick.dy*38) + 'px';
+    }
+    moveBase.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); movePointer=e.pointerId; moveBase.setPointerCapture(movePointer); setMoveFromPointer(e); });
+    moveBase.addEventListener('pointermove', e => { if(e.pointerId===movePointer){ e.preventDefault(); setMoveFromPointer(e); } });
+    function releaseMove(e){ if(e.pointerId!==movePointer) return; movePointer=null; moveStick.active=false; moveStick.dx=0; moveStick.dy=0; moveKnob.style.left='55px'; moveKnob.style.top='55px'; }
+    moveBase.addEventListener('pointerup',releaseMove); moveBase.addEventListener('pointercancel',releaseMove);
+
     // Drag directly on each attack button: press, drag in the desired direction,
     // release to trigger exactly one shot/ability in that direction.
     function bindAimDrag(buttonId, action, isShot=false) {
@@ -1124,19 +1140,20 @@
       let pointerId = null, startX = 0, startY = 0, lastAngle = player ? player.angle : 0;
       let hint = null;
       el.addEventListener('pointerdown', e => {
-        if (state !== 'play' || !player) return;
+        if (state !== 'play' || !player || pointerId !== null) return;
         e.preventDefault(); e.stopPropagation();
         pointerId = e.pointerId;
-        const r = el.getBoundingClientRect();
-        startX = r.left + r.width/2;
-        startY = r.top + r.height/2;
+        // Measure the drag from the exact point where the finger first touched.
+        startX = e.clientX;
+        startY = e.clientY;
         lastAngle = player.angle || 0;
-        el.setPointerCapture(pointerId);
+        // Keep the game update loop from replacing the manually chosen direction.
+        manualAimLocked = true;
+        try { el.setPointerCapture(pointerId); } catch (_) {}
         el.classList.add('aiming');
         hint = document.createElement('span');
         hint.className = 'aim-hint';
         el.appendChild(hint);
-        updateDirection(e);
       });
       function updateDirection(e) {
         const dx = e.clientX - startX, dy = e.clientY - startY;
@@ -1153,12 +1170,17 @@
       function finish(e, fire) {
         if (e.pointerId !== pointerId) return;
         if (fire) updateDirection(e);
+        const shouldFire = fire && state === 'play' && !!player;
         pointerId = null;
         el.classList.remove('aiming');
         if (hint) { hint.remove(); hint = null; }
-        if (fire && state === 'play' && player) {
+        if (shouldFire) {
           player.angle = lastAngle;
-          action();
+          // Keep the manual angle locked while the ability/shot is executed.
+          manualAimLocked = true;
+          try { action(); } finally { manualAimLocked = false; }
+        } else {
+          manualAimLocked = false;
         }
       }
       el.addEventListener('pointerup', e => { e.preventDefault(); finish(e,true); });
