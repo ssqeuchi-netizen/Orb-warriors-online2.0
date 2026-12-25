@@ -694,6 +694,7 @@
   const moveStick = { active: false, id: null, cx: 0, cy: 0, x: 0, y: 0, dx: 0, dy: 0 };
   const aimStick  = { active: false, id: null, cx: 0, cy: 0, x: 0, y: 0, dx: 0, dy: 0 };
   let manualAimLocked = false;
+  let aimPreview = null; // live world-space aim target while an attack button is held
   let shootHeld = false;
 
   // ========== CHARACTERS ==========
@@ -1137,31 +1138,30 @@
     function bindAimDrag(buttonId, action, isShot=false) {
       const el = document.getElementById(buttonId);
       if (!el) return;
-      let pointerId = null, startX = 0, startY = 0, lastAngle = player ? player.angle : 0;
-      let hint = null;
+      let pointerId = null, lastAngle = player ? player.angle : 0;
       el.addEventListener('pointerdown', e => {
         if (state !== 'play' || !player || pointerId !== null) return;
         e.preventDefault(); e.stopPropagation();
         pointerId = e.pointerId;
-        // Measure the drag from the exact point where the finger first touched.
-        startX = e.clientX;
-        startY = e.clientY;
         lastAngle = player.angle || 0;
-        // Keep the game update loop from replacing the manually chosen direction.
         manualAimLocked = true;
         try { el.setPointerCapture(pointerId); } catch (_) {}
         el.classList.add('aiming');
-        hint = document.createElement('span');
-        hint.className = 'aim-hint';
-        el.appendChild(hint);
+        updateDirection(e);
       });
       function updateDirection(e) {
-        const dx = e.clientX - startX, dy = e.clientY - startY;
+        if (!player) return;
+        const rect = CANVAS.getBoundingClientRect();
+        const screenX = e.clientX - rect.left;
+        const screenY = e.clientY - rect.top;
+        const targetX = camera.x + screenX;
+        const targetY = camera.y + screenY;
+        const dx = targetX - player.x, dy = targetY - player.y;
         if (Math.hypot(dx,dy) >= 10) {
           lastAngle = Math.atan2(dy,dx);
-          if (player) player.angle = lastAngle;
+          player.angle = lastAngle;
+          aimPreview = { x: targetX, y: targetY, angle: lastAngle };
         }
-        if (hint) hint.style.transform = `rotate(${lastAngle}rad)`;
       }
       el.addEventListener('pointermove', e => {
         if (e.pointerId !== pointerId) return;
@@ -1173,14 +1173,12 @@
         const shouldFire = fire && state === 'play' && !!player;
         pointerId = null;
         el.classList.remove('aiming');
-        if (hint) { hint.remove(); hint = null; }
         if (shouldFire) {
           player.angle = lastAngle;
-          // Keep the manual angle locked while the ability/shot is executed.
-          manualAimLocked = true;
-          try { action(); } finally { manualAimLocked = false; }
+          try { action(); } finally { manualAimLocked = false; aimPreview = null; }
         } else {
           manualAimLocked = false;
+          aimPreview = null;
         }
       }
       el.addEventListener('pointerup', e => { e.preventDefault(); finish(e,true); });
@@ -1823,6 +1821,25 @@
 
     // Rich arena dressing: deterministic floor panels, luminous lanes and landmarks.
     drawArenaDetails(arena);
+
+    // Live translucent aiming guide: it follows the finger's screen position
+    // and is drawn in world space so the map remains visible underneath.
+    if (aimPreview && player) {
+      const a = aimPreview.angle;
+      const range = 760;
+      const endX = player.x + Math.cos(a) * range;
+      const endY = player.y + Math.sin(a) * range;
+      CTX.save();
+      CTX.lineCap = 'round';
+      CTX.strokeStyle = 'rgba(180,235,255,0.48)';
+      CTX.lineWidth = 3;
+      CTX.setLineDash([11, 9]);
+      CTX.beginPath(); CTX.moveTo(player.x, player.y); CTX.lineTo(endX, endY); CTX.stroke();
+      CTX.setLineDash([]);
+      CTX.fillStyle = 'rgba(205,245,255,0.35)';
+      CTX.beginPath(); CTX.arc(endX, endY, 7, 0, Math.PI*2); CTX.fill();
+      CTX.restore();
+    }
 
     // Player trail
     for (const t of player.trail) {
