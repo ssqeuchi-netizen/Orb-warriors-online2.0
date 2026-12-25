@@ -175,6 +175,16 @@
   .ability-btn { backdrop-filter:blur(8px); }
 
   #miniMapCanvas { position:absolute; z-index:12; top:calc(env(safe-area-inset-top, 0px) + 82px); left:12px; width:118px; height:88px; border:1px solid rgba(125,220,255,.65); border-radius:12px; background:rgba(3,10,25,.78); box-shadow:0 0 18px rgba(0,210,255,.2); pointer-events:none; display:none; }
+  .aim-pad { display:none; position:absolute; right:112px; bottom:28px; width:112px; height:112px; pointer-events:auto; touch-action:none; background:radial-gradient(circle,rgba(100,45,150,.48),rgba(20,8,40,.88)); border:2px solid rgba(205,145,255,.72); box-shadow:0 0 22px rgba(170,70,255,.25), inset 0 0 18px rgba(170,70,255,.16); }
+  .aim-pad::after { content:''; position:absolute; inset:9px; border:1px dashed rgba(220,190,255,.3); border-radius:50%; pointer-events:none; }
+  .aim-cross { position:absolute; inset:0; display:grid; place-items:center; color:rgba(235,215,255,.45); font-size:28px; pointer-events:none; }
+  #btnShoot { z-index:30; width:68px; height:68px; border-radius:50%; background:radial-gradient(circle at 35% 30%,#ffb0b0,#b91c1c 65%,#450a0a); border:2px solid rgba(255,220,220,.85); color:white; font-size:11px; font-weight:900; box-shadow:0 0 18px rgba(255,55,55,.42); touch-action:none; user-select:none; }
+  #btnShoot.pressed { transform:scale(.94); filter:brightness(1.25); }
+  .aim-drag-btn { touch-action:none; user-select:none; -webkit-user-select:none; }
+  .aim-drag-btn.aiming { outline:3px solid rgba(255,255,255,.9); filter:brightness(1.35); transform:scale(1.06); }
+  .aim-drag-btn .aim-hint { display:block; position:absolute; left:50%; top:50%; width:34px; height:3px; border-radius:4px; background:#fff; transform-origin:0 50%; pointer-events:none; box-shadow:0 0 7px #fff; }
+  @media (orientation:landscape) { .aim-pad { right:118px; bottom:74px; width:108px;height:108px; } #btnShoot { right:18px; bottom:78px; width:62px;height:62px; } }
+  @media (max-height:430px) and (orientation:landscape) { .aim-pad { right:102px;bottom:58px;width:94px;height:94px; } #btnShoot { right:12px;bottom:62px;width:54px;height:54px; } }
   .move-pad { display:none; position:absolute; left:22px; bottom:24px; width:112px; height:112px; pointer-events:auto; touch-action:none; background:radial-gradient(circle,rgba(40,85,130,.42),rgba(5,18,38,.82)); border:2px solid rgba(115,220,255,.62); box-shadow:0 0 22px rgba(0,205,255,.2), inset 0 0 18px rgba(0,205,255,.12); }
   .move-pad::after { content:''; position:absolute; inset:9px; border:1px dashed rgba(160,225,255,.26); border-radius:50%; pointer-events:none; }
   .pad-arrows { position:absolute; inset:10px 0 0; text-align:center; color:rgba(215,245,255,.72); font-size:17px; line-height:22px; font-weight:800; text-shadow:0 0 8px #00bfff; pointer-events:none; }
@@ -254,15 +264,13 @@
 <canvas id="miniMapCanvas" aria-label="Minimap"></canvas>
 <div id="touchLayer">
   <div class="joystick-base move-pad" id="moveBase" aria-label="Movement pad"><div class="pad-arrows">↑<br><span>←　　→</span><br>↓</div><div class="joystick-knob" id="moveKnob" style="left:55px;top:55px"></div></div>
-  <div class="joystick-base" id="aimBase" style="display:none; bottom: 40px; right: 30px;">
-    <div class="joystick-knob" id="aimKnob" style="left:55px; top:55px;"></div>
-  </div>
-  <div class="ability-btn energy-ring" id="btnSpecial" style="display:none; bottom: 170px; right: 28px; --ring-color:#38bdf8;">SPECIAL</div>
-  <div class="ability-btn energy-ring" id="btnSuper" style="display:none; bottom: 170px; right: 100px; --ring-color:#a855f7;">SUPER</div>
-  <div class="ability-btn energy-ring" id="btnUlt" style="display:none; bottom: 240px; right: 64px; --ring-color:#facc15;">ULT</div>
+  <div class="ability-btn aim-drag-btn" id="btnShoot" style="display:none; bottom: 42px; right: 24px;">SHOOT</div>
+  <div class="ability-btn energy-ring aim-drag-btn" id="btnSpecial" style="display:none; bottom: 170px; right: 28px; --ring-color:#38bdf8;">SPECIAL</div>
+  <div class="ability-btn energy-ring aim-drag-btn" id="btnSuper" style="display:none; bottom: 170px; right: 100px; --ring-color:#a855f7;">SUPER</div>
+  <div class="ability-btn energy-ring aim-drag-btn" id="btnUlt" style="display:none; bottom: 240px; right: 64px; --ring-color:#facc15;">ULT</div>
   <div class="ability-btn energy-ring" id="btnHeal" style="display:none; bottom: 170px; left: 28px; --ring-color:#22c55e;">HEAL</div>
-  <div class="ability-btn energy-ring" id="btnMelee" style="display:none; bottom: 34px; right: 116px; --ring-color:#38bdf8;">BLUE</div>
-  <div class="ability-btn energy-ring" id="btnEnergy" style="display:none; bottom: 34px; right: 28px; --ring-color:#ff4545;">RED</div>
+  <div class="ability-btn energy-ring aim-drag-btn" id="btnMelee" style="display:none; bottom: 34px; right: 116px; --ring-color:#38bdf8;">BLUE</div>
+  <div class="ability-btn energy-ring aim-drag-btn" id="btnEnergy" style="display:none; bottom: 34px; right: 28px; --ring-color:#ff4545;">RED</div>
 </div>
 
 <div id="startScreen">
@@ -333,6 +341,7 @@
   let coopEnemyLastSnapshotAt = 0;
   let coopPlayerDamageListenerReady = false;
   let coopPlayerShotsListenerReady = false;
+  let coopPlayerShotsClock = 0;
   const coopRemoteHitCooldown = Object.create(null);
   let coopLastPlayerDamageEvent = null;
   const coopEnemyDamageRef = () => coopRoomRef && coopRoomRef.child('enemyDamage');
@@ -470,8 +479,11 @@
   function setCoopStatus(msg){ const el=document.getElementById('coopStatus'); if(el) el.textContent=msg; }
   function roomCode(){ const chars='ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; let out=''; for(let i=0;i<6;i++) out+=chars[Math.floor(Math.random()*chars.length)]; return out; }
   function cleanCoopRoom(){
-    if(coopRoomRef) coopRoomRef.off();
-    coopRoomRef=null; coopRoomId=null; coopSlotKey=null; coopPlayers={}; coopOnline=false; coopIsHost=false; coopEnemyListenerReady=false; coopEnemyDamageListenerReady=false; coopEnemyLastSnapshotAt=0; coopPlayerDamageListenerReady=false; coopLastPlayerDamageEvent=null;
+    if(coopRoomRef) {
+      coopRoomRef.off();
+      coopRoomRef.child('playerShots').off();
+    }
+    coopRoomRef=null; coopRoomId=null; coopSlotKey=null; coopPlayers={}; coopOnline=false; coopIsHost=false; coopEnemyListenerReady=false; coopEnemyDamageListenerReady=false; coopEnemyLastSnapshotAt=0; coopPlayerDamageListenerReady=false; coopPlayerShotsListenerReady=false; coopPlayerShotsClock=0; coopLastPlayerDamageEvent=null;
     document.getElementById('coopRoomCode').textContent=''; document.getElementById('coopPlayers').textContent='Not connected to a room';
     document.getElementById('coopStart').style.display='none';
   }
@@ -491,6 +503,7 @@
       if(!created) throw new Error('Could not reserve a unique room code. Please try again.');
       coopRoomId=code; coopRoomRef=ref; coopSlotKey='slot1'; coopIsHost=true; coopOnline=true;
       await ref.onDisconnect().remove();
+      await ref.child('playerShots/'+u.uid).onDisconnect().remove();
       listenCoopRoom();
       document.getElementById('coopRoomCode').textContent=code;
       document.getElementById('coopStart').style.display='block'; setCoopStatus('Room created! Share this 6-character code with up to 3 friends.');
@@ -520,6 +533,7 @@
       cleanCoopRoom(); coopRoomId=code; coopRoomRef=ref; coopSlotKey=claimedSlot; coopOnline=true; coopIsHost=false;
       await ref.child('players/'+u.uid).onDisconnect().remove();
       await ref.child('slots/'+claimedSlot).onDisconnect().remove();
+      await ref.child('playerShots/'+u.uid).onDisconnect().remove();
       listenCoopRoom();
       document.getElementById('coopRoomCode').textContent=code; document.getElementById('coopStart').style.display='block';
       setCoopStatus('Joined! Waiting for the host.');
@@ -535,17 +549,25 @@
     if (coopIsHost) listenCoopEnemyDamage(); else { listenCoopEnemies(); listenCoopPlayerDamage(); }
     coopRoomRef.child('status').on('value',snap=>{ if(snap.val()==='playing' && !coopIsHost){setCoopStatus('The host started the mission. Choose your warrior!'); document.getElementById('coopStart').style.display='block';} });
   }
-  function publishCoopPlayerShots() {
-    if (!coopOnline || !coopRoomRef || !fbUser || !player || state !== 'play') return;
+  function publishCoopPlayerShots(dt) {
+    if (!coopOnline || !coopRoomRef || !fbUser) return;
+    // Firebase snapshots are sent at 10 Hz rather than every render frame.
+    // This avoids flooding Realtime Database and gives remote clients stable updates.
+    coopPlayerShotsClock += Number(dt) || 0;
+    if (coopPlayerShotsClock < 0.10) return;
+    coopPlayerShotsClock = 0;
+
     const shotList = {};
-    let n = 0;
-    for (const b of bullets) {
-      if (!b || !b.isPlayer || b._remoteVisual) continue;
-      shotList['s' + (++n)] = {
-        x:Number(b.x)||0, y:Number(b.y)||0, vx:Number(b.vx)||0, vy:Number(b.vy)||0,
-        life:Number(b.life)||0, radius:Number(b.radius)||5, color:b.color||'#fff',
-        heavy:!!b.heavy, hollowPurple:!!b.hollowPurple
-      };
+    if (player && state === 'play') {
+      let n = 0;
+      for (const b of bullets) {
+        if (!b || !b.isPlayer || b._remoteVisual || !(Number(b.life) > 0)) continue;
+        shotList['s' + (++n)] = {
+          x:Number(b.x)||0, y:Number(b.y)||0, vx:Number(b.vx)||0, vy:Number(b.vy)||0,
+          life:Number(b.life)||0, radius:Number(b.radius)||5, color:b.color||'#fff',
+          heavy:!!b.heavy, hollowPurple:!!b.hollowPurple
+        };
+      }
     }
     coopRoomRef.child('playerShots/' + fbUser.uid).set(shotList)
       .catch(err=>coopSyncError('Player shot sync',err));
@@ -583,6 +605,7 @@
   document.getElementById('coopBack').addEventListener('click',()=>{
     if(coopRoomRef && fbUser){
       const leavingRef=coopRoomRef;
+      if(fbUser) leavingRef.child('playerShots/'+fbUser.uid).remove().catch(()=>{});
       if(coopIsHost){ leavingRef.remove().catch(e=>console.warn('Room cleanup:',e)); }
       else {
         leavingRef.child('players/'+fbUser.uid).remove().catch(e=>console.warn('Player cleanup:',e));
@@ -670,6 +693,8 @@
   // Touch / Joysticks
   const moveStick = { active: false, id: null, cx: 0, cy: 0, x: 0, y: 0, dx: 0, dy: 0 };
   const aimStick  = { active: false, id: null, cx: 0, cy: 0, x: 0, y: 0, dx: 0, dy: 0 };
+  let manualAimLocked = false;
+  let shootHeld = false;
 
   // ========== CHARACTERS ==========
   const CHARACTERS = [
@@ -1009,7 +1034,7 @@
     if ((player[reserveKey] || 0) < 18) return;
     player[reserveKey] = Math.max(0, player[reserveKey] - 18);
     // Aim at the nearest enemy unless the player is actively using the aim stick.
-    if (!aimStick.active && enemies.length) {
+    if (!aimStick.active && !manualAimLocked && enemies.length) {
       let nearest = enemies[0], best = Infinity;
       enemies.forEach(e => { const d = dist(player.x,player.y,e.x,e.y); if(d<best){best=d;nearest=e;} });
       player.angle = angle(player.x,player.y,nearest.x,nearest.y);
@@ -1091,136 +1116,71 @@
   // ========== INPUT ==========
   function setupTouch() {
     const moveBase = document.getElementById('moveBase');
-    const aimBase = document.getElementById('aimBase');
-
-    const moveKnob = document.getElementById('moveKnob');
-    let movePointer = null;
-    function setMoveFromPointer(e) {
-      const r = moveBase.getBoundingClientRect();
-      const dx = e.clientX - (r.left + r.width/2), dy = e.clientY - (r.top + r.height/2);
-      const max = 38, len = Math.hypot(dx,dy) || 1, cl = Math.min(len,max);
-      moveStick.dx = dx/len*(cl/max); moveStick.dy = dy/len*(cl/max);
-      moveStick.active = true;
-      moveKnob.style.left = (55 + moveStick.dx*38) + 'px';
-      moveKnob.style.top = (55 + moveStick.dy*38) + 'px';
+    // Drag directly on each attack button: press, drag in the desired direction,
+    // release to trigger exactly one shot/ability in that direction.
+    function bindAimDrag(buttonId, action, isShot=false) {
+      const el = document.getElementById(buttonId);
+      if (!el) return;
+      let pointerId = null, startX = 0, startY = 0, lastAngle = player ? player.angle : 0;
+      let hint = null;
+      el.addEventListener('pointerdown', e => {
+        if (state !== 'play' || !player) return;
+        e.preventDefault(); e.stopPropagation();
+        pointerId = e.pointerId;
+        const r = el.getBoundingClientRect();
+        startX = r.left + r.width/2;
+        startY = r.top + r.height/2;
+        lastAngle = player.angle || 0;
+        el.setPointerCapture(pointerId);
+        el.classList.add('aiming');
+        hint = document.createElement('span');
+        hint.className = 'aim-hint';
+        el.appendChild(hint);
+        updateDirection(e);
+      });
+      function updateDirection(e) {
+        const dx = e.clientX - startX, dy = e.clientY - startY;
+        if (Math.hypot(dx,dy) >= 10) {
+          lastAngle = Math.atan2(dy,dx);
+          if (player) player.angle = lastAngle;
+        }
+        if (hint) hint.style.transform = `rotate(${lastAngle}rad)`;
+      }
+      el.addEventListener('pointermove', e => {
+        if (e.pointerId !== pointerId) return;
+        e.preventDefault(); updateDirection(e);
+      });
+      function finish(e, fire) {
+        if (e.pointerId !== pointerId) return;
+        if (fire) updateDirection(e);
+        pointerId = null;
+        el.classList.remove('aiming');
+        if (hint) { hint.remove(); hint = null; }
+        if (fire && state === 'play' && player) {
+          player.angle = lastAngle;
+          action();
+        }
+      }
+      el.addEventListener('pointerup', e => { e.preventDefault(); finish(e,true); });
+      el.addEventListener('pointercancel', e => finish(e,false));
+      el.addEventListener('lostpointercapture', e => finish(e,false));
     }
-    moveBase.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); movePointer=e.pointerId; moveBase.setPointerCapture(movePointer); setMoveFromPointer(e); });
-    moveBase.addEventListener('pointermove', e => { if(e.pointerId===movePointer){ e.preventDefault(); setMoveFromPointer(e); } });
-    function releaseMove(e){ if(e.pointerId!==movePointer) return; movePointer=null; moveStick.active=false; moveStick.dx=0; moveStick.dy=0; moveKnob.style.left='55px'; moveKnob.style.top='55px'; }
-    moveBase.addEventListener('pointerup',releaseMove); moveBase.addEventListener('pointercancel',releaseMove);
-
-    function getPos(e, id) {
-      for (let t of e.changedTouches) {
-        if (t.identifier === id) return { x: t.clientX, y: t.clientY };
+    bindAimDrag('btnShoot', () => {
+      if (player.fireCd <= 0) {
+        fireBullet(player, player.angle, player.shotStyle);
+        player.fireCd = player.fireRate;
       }
-      return null;
-    }
+    }, true);
+    bindAimDrag('btnSpecial', useSpecial);
+    bindAimDrag('btnSuper', fireSuper);
+    bindAimDrag('btnUlt', fireUltimate);
+    bindAimDrag('btnMelee', fireBluePull);
+    bindAimDrag('btnEnergy', fireRedPush);
 
-    CANVAS.addEventListener('touchstart', e => {
-      e.preventDefault();
-      for (let t of e.changedTouches) {
-        const x = t.clientX, y = t.clientY;
-        // Left half → move stick
-        if (x < W * 0.45 && !moveStick.active) {
-          continue; // left-side movement is handled by the fixed arrow pad
-          moveStick.active = true;
-          moveStick.id = t.identifier;
-          moveStick.cx = x; moveStick.cy = y;
-          moveStick.x = x; moveStick.y = y;
-          moveBase.style.display = 'block';
-          moveBase.style.left = (x - 55) + 'px';
-          moveBase.style.bottom = 'auto';
-          moveBase.style.top = (y - 55) + 'px';
-        }
-        // Right half → aim stick
-        else if (x > W * 0.55 && !aimStick.active) {
-          aimStick.active = true;
-          aimStick.id = t.identifier;
-          aimStick.cx = x; aimStick.cy = y;
-          aimStick.x = x; aimStick.y = y;
-          aimBase.style.display = 'block';
-          aimBase.style.right = 'auto';
-          aimBase.style.left = (x - 55) + 'px';
-          aimBase.style.bottom = 'auto';
-          aimBase.style.top = (y - 55) + 'px';
-        }
-      }
-    }, { passive: false });
-
-    CANVAS.addEventListener('touchmove', e => {
-      e.preventDefault();
-      for (let t of e.changedTouches) {
-        if (t.identifier === moveStick.id) {
-          const dx = t.clientX - moveStick.cx;
-          const dy = t.clientY - moveStick.cy;
-          const max = 48;
-          const len = Math.hypot(dx, dy) || 1;
-          const cl = Math.min(len, max);
-          moveStick.dx = (dx / len) * (cl / max);
-          moveStick.dy = (dy / len) * (cl / max);
-          const knob = document.getElementById('moveKnob');
-          knob.style.left = (55 + moveStick.dx * max) + 'px';
-          knob.style.top  = (55 + moveStick.dy * max) + 'px';
-        }
-        if (t.identifier === aimStick.id) {
-          const dx = t.clientX - aimStick.cx;
-          const dy = t.clientY - aimStick.cy;
-          const max = 48;
-          const len = Math.hypot(dx, dy) || 1;
-          const cl = Math.min(len, max);
-          aimStick.dx = (dx / len) * (cl / max);
-          aimStick.dy = (dy / len) * (cl / max);
-          const knob = document.getElementById('aimKnob');
-          knob.style.left = (55 + aimStick.dx * max) + 'px';
-          knob.style.top  = (55 + aimStick.dy * max) + 'px';
-        }
-      }
-    }, { passive: false });
-
-    function endStick(e) {
-      for (let t of e.changedTouches) {
-        if (t.identifier === moveStick.id) {
-          moveStick.active = false; moveStick.id = null;
-          moveStick.dx = 0; moveStick.dy = 0;
-          document.getElementById('moveBase').style.display = 'none';
-          document.getElementById('moveKnob').style.left = '55px';
-          document.getElementById('moveKnob').style.top = '55px';
-        }
-        if (t.identifier === aimStick.id) {
-          aimStick.active = false; aimStick.id = null;
-          aimStick.dx = 0; aimStick.dy = 0;
-          document.getElementById('aimBase').style.display = 'none';
-          document.getElementById('aimKnob').style.left = '55px';
-          document.getElementById('aimKnob').style.top = '55px';
-        }
-      }
-    }
-    CANVAS.addEventListener('touchend', endStick);
-    CANVAS.addEventListener('touchcancel', endStick);
-
-    // Ability buttons
-    document.getElementById('btnSpecial').addEventListener('touchstart', e => { e.preventDefault(); useSpecial(); });
-    document.getElementById('btnSuper').addEventListener('touchstart', e => { e.preventDefault(); fireSuper(); });
-    document.getElementById('btnUlt').addEventListener('touchstart', e => { e.preventDefault(); fireUltimate(); });
-    document.getElementById('btnHeal').addEventListener('touchstart', e => { e.preventDefault(); useHeal(); });
-    document.getElementById('btnSpecial').addEventListener('click', useSpecial);
-    document.getElementById('btnSuper').addEventListener('click', fireSuper);
-    document.getElementById('btnUlt').addEventListener('click', fireUltimate);
-    document.getElementById('btnHeal').addEventListener('click', useHeal);
-    const meleeBtn = document.getElementById('btnMelee');
-    const energyBtn = document.getElementById('btnEnergy');
-    [meleeBtn, energyBtn].forEach(btn => {
-      btn.addEventListener('contextmenu', e => e.preventDefault());
-      btn.addEventListener('touchstart', e => e.preventDefault(), { passive: false });
-    });
-    meleeBtn.addEventListener('pointerdown', e => {
-      e.preventDefault(); e.stopPropagation();
-      fireBluePull();
-    });
-    energyBtn.addEventListener('pointerdown', e => {
-      e.preventDefault(); e.stopPropagation();
-      fireRedPush();
-    });
+    // Heal remains a simple tap action; all attack buttons use drag-to-aim.
+    const healBtn = document.getElementById('btnHeal');
+    healBtn.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); useHeal(); });
+    healBtn.addEventListener('click', e => { e.preventDefault(); });
   }
 
   // Also support mouse for desktop testing
@@ -1320,11 +1280,11 @@
     // Aim
     if (aimStick.active && (Math.abs(aimStick.dx) > 0.15 || Math.abs(aimStick.dy) > 0.15)) {
       player.angle = Math.atan2(aimStick.dy, aimStick.dx);
-    } else if (len > 0.2) {
+    } else if (len > 0.2 && !manualAimLocked) {
       player.angle = Math.atan2(iy, ix);
     }
 
-    // Aim joystick controls direction only; BLAST button fires.
+    // Aim pad sets direction; hold SHOOT to fire normal shots.
     // Keyboard shoot
     if ((keys['Space'] || keys['KeyJ']) && player.fireCd <= 0) {
       fireBullet(player, player.angle, player.shotStyle);
@@ -1516,7 +1476,7 @@
     }
     }
     if (coopOnline && coopIsHost) publishCoopEnemies(dt);
-    if (coopOnline) publishCoopPlayerShots();
+    if (coopOnline) publishCoopPlayerShots(dt);
     if (coopOnline && !coopIsHost && coopEnemyLastSnapshotAt && Date.now()-coopEnemyLastSnapshotAt > 5000) {
       setCoopStatus('Waiting for shared enemies from host…');
       coopEnemyLastSnapshotAt = Date.now();
@@ -2174,6 +2134,7 @@
   function startGame() {
     if (!selectedChar) return;
     state = 'play';
+    manualAimLocked = false; shootHeld = false;
     document.getElementById('charSelect').style.display = 'none';
     document.getElementById('gameOver').style.display = 'none';
     document.getElementById('hud').style.display = 'flex';
@@ -2189,6 +2150,7 @@
       document.getElementById('btnEnergy').textContent='RED\nPUSH';
     }
     document.getElementById('moveBase').style.display = 'block';
+    document.getElementById('btnShoot').style.display = 'flex';
     document.getElementById('miniMapCanvas').style.display = 'block';
 
     // Create the player before reading its position for the initial camera.
@@ -2221,7 +2183,8 @@
     document.getElementById('btnEnergy').style.display = 'none';
     document.getElementById('miniMapCanvas').style.display = 'none';
     document.getElementById('moveBase').style.display = 'none';
-    document.getElementById('aimBase').style.display = 'none';
+    document.getElementById('btnShoot').style.display = 'none';
+    shootHeld = false; manualAimLocked = false;
     runCoins = Math.max(8, Math.floor(score / 85) + wave * 4);
     profile.coins += runCoins;
     profile.bestWave = Math.max(profile.bestWave, wave);
