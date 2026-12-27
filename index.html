@@ -242,6 +242,15 @@
 #coopPlayers{font-size:13px;line-height:1.8;color:#c7d8f5;margin:8px 0 14px}
 #coopBack{background:#171d30;border-color:#49536d}
 
+
+  #btnShoot.looksmaxer-red-attack {
+    background: radial-gradient(circle at 35% 30%, #ffb0b0, #e11d48 62%, #7f1d1d) !important;
+    border: 2px solid rgba(255,220,220,.95) !important;
+    color: #fff !important;
+    box-shadow: 0 0 22px rgba(255,35,55,.8), inset 0 0 12px rgba(255,255,255,.18) !important;
+    font-weight: 950 !important;
+    text-shadow: 0 1px 3px #450a0a;
+  }
 </style>
 </head>
 <body>
@@ -1195,12 +1204,15 @@
       el.addEventListener('pointercancel', e => finish(e, false));
       el.addEventListener('lostpointercapture', e => finish(e, false));
     }
-    bindAimDrag('btnShoot', firePrimaryShot, true);
+    bindAimDrag('btnShoot', () => {
+      if (player && player.id === 'looksmaxer') fireRedPush();
+      else firePrimaryShot();
+    }, true);
     bindAimDrag('btnSpecial', useSpecial);
     bindAimDrag('btnSuper', fireSuper);
     bindAimDrag('btnUlt', fireUltimate);
     bindAimDrag('btnMelee', fireBluePull);
-    bindAimDrag('btnEnergy', fireRedPush);
+    // RED PUSH is handled by the visible btnShoot for Looksmaxer.
 
     // Heal remains a simple tap action; all attack buttons use drag-to-aim.
     const healBtn = document.getElementById('btnHeal');
@@ -2202,14 +2214,14 @@
     // Character-specific attacks stay character-specific.
     // Only the drag-to-aim input is shared by every character.
     const isLooksmaxer = selectedChar.id === 'looksmaxer';
-    document.getElementById('btnShoot').style.display = isLooksmaxer ? 'none' : 'flex';
-    document.getElementById('btnShoot').textContent = 'SHOOT';
+    const redAttackButton = document.getElementById('btnShoot');
+    redAttackButton.style.display = 'flex';
+    redAttackButton.textContent = isLooksmaxer ? 'RED\nPUSH' : 'SHOOT';
+    redAttackButton.classList.toggle('looksmaxer-red-attack', isLooksmaxer);
     document.getElementById('btnMelee').style.display = isLooksmaxer ? 'flex' : 'none';
-    document.getElementById('btnEnergy').style.display = isLooksmaxer ? 'flex' : 'none';
-    if (isLooksmaxer) {
-      document.getElementById('btnMelee').textContent = 'BLUE\nPULL';
-      document.getElementById('btnEnergy').textContent = 'RED\nPUSH';
-    }
+    document.getElementById('btnMelee').textContent = 'BLUE\nPULL';
+    // The old secondary red button is hidden; the visible red attack uses btnShoot.
+    document.getElementById('btnEnergy').style.display = 'none';
     document.getElementById('moveBase').style.display = 'block';
     document.getElementById('miniMapCanvas').style.display = 'block';
 
