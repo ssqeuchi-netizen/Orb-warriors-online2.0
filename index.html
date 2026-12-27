@@ -150,8 +150,8 @@
   .ability-btn.energy-ring { --charge:100%; position:absolute; isolation:isolate; }
   .ability-btn.energy-ring::before { content:''; position:absolute; inset:-6px; border-radius:50%; padding:4px; background:conic-gradient(var(--ring-color) var(--charge),rgba(255,255,255,.13) 0); -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0); -webkit-mask-composite:xor; mask-composite:exclude; pointer-events:none; }
   .ability-btn.energy-ring::after { content:none !important; display:none !important; }
-  #btnMelee, #btnEnergy { background:#05070c !important; border:2px solid #111827 !important; color:#fff !important; box-shadow:0 2px 10px rgba(0,0,0,.65); }
-  #btnMelee.energy-ring::before, #btnEnergy.energy-ring::before,
+  #btnMelee, #btnEnergy, #btnShoot { background:#05070c !important; border:2px solid #111827 !important; color:#fff !important; box-shadow:0 2px 10px rgba(0,0,0,.65); }
+  #btnMelee.energy-ring::before, #btnEnergy.energy-ring::before, #btnShoot.energy-ring::before,
   #btnSpecial.energy-ring::before, #btnSuper.energy-ring::before, #btnUlt.energy-ring::before { inset:-6px; padding:4px; }
   #btnSpecial.energy-ring, #btnSuper.energy-ring, #btnUlt.energy-ring, #btnHeal.energy-ring {
     background:#05070c !important; border:2px solid #111827 !important; color:#fff !important;
@@ -265,7 +265,7 @@
 <canvas id="miniMapCanvas" aria-label="Minimap"></canvas>
 <div id="touchLayer">
   <div class="joystick-base move-pad" id="moveBase" aria-label="Movement pad"><div class="pad-arrows">↑<br><span>←　　→</span><br>↓</div><div class="joystick-knob" id="moveKnob" style="left:55px;top:55px"></div></div>
-  <div class="ability-btn aim-drag-btn" id="btnShoot" style="display:none; bottom: 42px; right: 24px;">SHOOT</div>
+  <div class="ability-btn energy-ring" id="btnShoot" style="display:none; bottom: 34px; right: 28px; --ring-color:#ff4545;">RED PULL</div>
   <div class="ability-btn energy-ring aim-drag-btn" id="btnSpecial" style="display:none; bottom: 170px; right: 28px; --ring-color:#38bdf8;">SPECIAL</div>
   <div class="ability-btn energy-ring aim-drag-btn" id="btnSuper" style="display:none; bottom: 170px; right: 100px; --ring-color:#a855f7;">SUPER</div>
   <div class="ability-btn energy-ring aim-drag-btn" id="btnUlt" style="display:none; bottom: 240px; right: 64px; --ring-color:#facc15;">ULT</div>
@@ -1060,6 +1060,12 @@
     spawnParticle(player.x + Math.cos(a)*25, player.y + Math.sin(a)*25, color, 8, 100);
   }
 
+  function firePrimaryShot() {
+    if (!player || player.fireCd > 0) return;
+    fireBullet(player, player.angle, player.shotStyle);
+    player.fireCd = player.fireRate;
+  }
+
   function fireBluePull() { fireForceShot('pull'); }
   function fireRedPush() { fireForceShot('push'); }
 
@@ -1189,12 +1195,7 @@
       el.addEventListener('pointercancel', e => finish(e, false));
       el.addEventListener('lostpointercapture', e => finish(e, false));
     }
-    bindAimDrag('btnShoot', () => {
-      if (player.fireCd <= 0) {
-        fireBullet(player, player.angle, player.shotStyle);
-        player.fireCd = player.fireRate;
-      }
-    }, true);
+    bindAimDrag('btnShoot', firePrimaryShot, true);
     bindAimDrag('btnSpecial', useSpecial);
     bindAimDrag('btnSuper', fireSuper);
     bindAimDrag('btnUlt', fireUltimate);
@@ -1512,6 +1513,9 @@
     const redBtn = document.getElementById('btnEnergy');
     blueBtn.style.setProperty('--charge', (player.blueEnergy || 0) + '%');
     redBtn.style.setProperty('--charge', (player.redEnergy || 0) + '%');
+    const redAimBtn = document.getElementById('btnShoot');
+    redAimBtn.style.setProperty('--charge', (player.redEnergy || 0) + '%');
+    redAimBtn.dataset.meter = Math.ceil(player.redEnergy || 0) + '%';
     blueBtn.dataset.meter = Math.ceil(player.blueEnergy || 0) + '%';
     redBtn.dataset.meter = Math.ceil(player.redEnergy || 0) + '%';
     document.getElementById('scoreText').textContent = score;
@@ -2195,14 +2199,18 @@
     document.getElementById('btnUlt').style.display = 'flex';
     document.getElementById('btnHeal').style.display = 'flex';
     if (selectedChar.id === 'looksmaxer') { document.getElementById('btnSpecial').textContent='INFINITY'; document.getElementById('btnSuper').textContent='HOLLOW PURPLE'; document.getElementById('btnUlt').textContent='VOID HORIZON'; }
-    if (selectedChar.id === 'looksmaxer') {
-      document.getElementById('btnMelee').style.display='flex';
-      document.getElementById('btnEnergy').style.display='flex';
-      document.getElementById('btnMelee').textContent='BLUE\nPULL';
-      document.getElementById('btnEnergy').textContent='RED\nPUSH';
+    // Character-specific attacks stay character-specific.
+    // Only the drag-to-aim input is shared by every character.
+    const isLooksmaxer = selectedChar.id === 'looksmaxer';
+    document.getElementById('btnShoot').style.display = isLooksmaxer ? 'none' : 'flex';
+    document.getElementById('btnShoot').textContent = 'SHOOT';
+    document.getElementById('btnMelee').style.display = isLooksmaxer ? 'flex' : 'none';
+    document.getElementById('btnEnergy').style.display = isLooksmaxer ? 'flex' : 'none';
+    if (isLooksmaxer) {
+      document.getElementById('btnMelee').textContent = 'BLUE\nPULL';
+      document.getElementById('btnEnergy').textContent = 'RED\nPUSH';
     }
     document.getElementById('moveBase').style.display = 'block';
-    document.getElementById('btnShoot').style.display = 'flex';
     document.getElementById('miniMapCanvas').style.display = 'block';
 
     // Create the player before reading its position for the initial camera.
