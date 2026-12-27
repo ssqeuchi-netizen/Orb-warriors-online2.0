@@ -181,6 +181,7 @@
   #btnShoot { z-index:30; width:68px; height:68px; border-radius:50%; background:radial-gradient(circle at 35% 30%,#ffb0b0,#b91c1c 65%,#450a0a); border:2px solid rgba(255,220,220,.85); color:white; font-size:11px; font-weight:900; box-shadow:0 0 18px rgba(255,55,55,.42); touch-action:none; user-select:none; }
   #btnShoot.pressed { transform:scale(.94); filter:brightness(1.25); }
   .aim-drag-btn { touch-action:none; user-select:none; -webkit-user-select:none; }
+  #btnMelee, #btnEnergy { touch-action:none; user-select:none; -webkit-user-select:none; }
   .aim-drag-btn.aiming { outline:3px solid rgba(255,255,255,.9); filter:brightness(1.35); transform:scale(1.06); }
   .aim-drag-btn .aim-hint { display:block; position:absolute; left:50%; top:50%; width:34px; height:3px; border-radius:4px; background:#fff; transform-origin:0 50%; pointer-events:none; box-shadow:0 0 7px #fff; }
   @media (orientation:landscape) { .aim-pad { right:118px; bottom:74px; width:108px;height:108px; } #btnShoot { right:18px; bottom:78px; width:62px;height:62px; } }
@@ -269,8 +270,8 @@
   <div class="ability-btn energy-ring aim-drag-btn" id="btnSuper" style="display:none; bottom: 170px; right: 100px; --ring-color:#a855f7;">SUPER</div>
   <div class="ability-btn energy-ring aim-drag-btn" id="btnUlt" style="display:none; bottom: 240px; right: 64px; --ring-color:#facc15;">ULT</div>
   <div class="ability-btn energy-ring" id="btnHeal" style="display:none; bottom: 170px; left: 28px; --ring-color:#22c55e;">HEAL</div>
-  <div class="ability-btn energy-ring aim-drag-btn" id="btnMelee" style="display:none; bottom: 34px; right: 116px; --ring-color:#38bdf8;">BLUE</div>
-  <div class="ability-btn energy-ring aim-drag-btn" id="btnEnergy" style="display:none; bottom: 34px; right: 28px; --ring-color:#ff4545;">RED</div>
+  <div class="ability-btn energy-ring" id="btnMelee" style="display:none; bottom: 34px; right: 116px; --ring-color:#38bdf8;">BLUE</div>
+  <div class="ability-btn energy-ring" id="btnEnergy" style="display:none; bottom: 34px; right: 28px; --ring-color:#ff4545;">RED</div>
 </div>
 
 <div id="startScreen">
